@@ -5502,7 +5502,7 @@ const LOG_MAX=2000;      // 5連戦ぶん。1行 約80バイトなので、溜�
 function logLine(l){
   const d=document.createElement('div');
   if(l.cls) d.className=l.cls;
-  d.innerHTML=l.t;
+  d.textContent=l.t;          // 名前は他人が決めた文字を含む。HTMLとして解釈しない
   return d;
 }
 function addLog(t,cls){
@@ -5527,7 +5527,9 @@ const TIP=document.createElement('div'); TIP.className='tip'; TIP.hidden=true; d
 function showTip(el){
   const raw=el.dataset.tip; if(!raw)return;
   /* 先頭の《名前》【タグ】を太字に。本文の **…** も太字に（依頼の説明と同じ書き方）。 */
-  TIP.innerHTML=raw.replace(/^([《【].+?[》】])/,'<b>$1</b>')
+  /* ★ 先に gEsc を通す ★ dataset から取り出した時点で属性のエスケープは解けているので、
+     そのまま innerHTML に入れると、名前に書かれたタグが動いてしまう。 */
+  TIP.innerHTML=gEsc(raw).replace(/^([《【].+?[》】])/,'<b>$1</b>')
                    .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
   TIP.hidden=false;
   const r=el.getBoundingClientRect(), t=TIP.getBoundingClientRect();
@@ -5603,13 +5605,13 @@ function unitHTML(u){
     : '<span class="schip off">スキルなし</span>';
   const states=[...u.buffs.map(b=>b.flag
       // 値を持たないバフ（反射など）は「+0%」と出しても意味が無いので名前だけ
-      ? `<span class="st up">${b.label}${b.perm?'':'·'+b.turns}</span>`
-      : `<span class="st ${b.value>0?'up':'dn'}">${b.label}${b.value>0?'+':''}${Math.round(b.value*100)}${b.perm?'':'·'+b.turns}</span>`),
+      ? `<span class="st up">${gEsc(b.label)}${b.perm?'':'·'+b.turns}</span>`
+      : `<span class="st ${b.value>0?'up':'dn'}">${gEsc(b.label)}${b.value>0?'+':''}${Math.round(b.value*100)}${b.perm?'':'·'+b.turns}</span>`),
     ...Object.keys(u.ail).map(k=>`<span class="st ail">${AIL_LABEL[k]||k}${AIL_TIMED[k]?'·'+u.ail[k]:''}</span>`),
     ...(u.evade?[`<span class="st up">回避·${u.evade}</span>`]:[]),
     ...(u.barrier?[`<span class="st up">防壁·${u.barrier}</span>`]:[])].join('');
   return `<div class="${cls}" data-u="${u.id}">
-    <div class="uh">${u.clsKind==='human'?`<span class="pip">${u.clsName}</span>`:''}<span class="un">${u.name}</span><span class="uc">${u.guard?'防御':''}</span></div>
+    <div class="uh">${u.clsKind==='human'?`<span class="pip">${u.clsName}</span>`:''}<span class="un">${gEsc(u.name)}</span><span class="uc">${u.guard?'防御':''}</span></div>
     <div class="bar hpb"><span style="width:${Math.max(0,hpR(u))*100}%"></span></div>
     <div class="nums"><span>HP ${Math.max(0,u.hp)}/${u.maxHp}</span><span>攻${Math.round(stat(u,'atk'))} 速${Math.round(stat(u,'spd'))}</span></div>
     <div class="bar mpb"><span style="width:${u.mp/u.maxMp*100}%"></span></div>
@@ -5667,7 +5669,7 @@ function renderField(){
 }
 function renderOrder(){
   $('#order').innerHTML='<span class="lbl">TURN ORDER</span>'+upcoming(10).map((u,i)=>
-    `<span class="otk ${u.side===MY()?'ally':'foe'} ${i===0?'now':''}"><i></i>${u.name}</span>`).join('');
+    `<span class="otk ${u.side===MY()?'ally':'foe'} ${i===0?'now':''}"><i></i>${gEsc(u.name)}</span>`).join('');
 }
 /* 全部描き直す。logs を入れ替えた時だけ呼ぶ（ふだんは addLog が1行ずつ足す）。 */
 function renderLog(){
@@ -5702,12 +5704,12 @@ function renderCmd(u){
       '決着しました。<b>リセット: 全回復</b>で同じ編成のまま再戦、<b>味方</b>／<b>敵</b>で片側だけ引き直せます。';
     box.innerHTML=`<div class="hint">${running||NET.matched?'進行中…':done}</div>`; return; }
   if(u.side!==MY()||auto||!resolveCmd){
-    box.innerHTML=`<div class="who">${u.name}<span>${u.clsName} / ${sideName(u.side)}</span></div>
+    box.innerHTML=`<div class="who">${gEsc(u.name)}<span>${u.clsName} / ${sideName(u.side)}</span></div>
       <div class="hint">${u.side!==MY()&&NET.matched?'相手が行動を選んでいます…':(auto?'自動戦闘で行動中':'行動を決定中…')}</div>
       <div class="traits">${u.traits.filter(t=>t!=='none').map(t=>`<span class="tchip">${TRAITS[t].name}</span>`).join('')||'<span class="tchip off">個性なし</span>'}</div>`;
     return;
   }
-  box.innerHTML=`<div class="who">${u.name}<span>${u.clsName}</span></div>
+  box.innerHTML=`<div class="who">${gEsc(u.name)}<span>${u.clsName}</span></div>
     <div class="cmds"><button class="cmd" data-c="attack">たたかう</button><button class="cmd" data-c="guard">ぼうぎょ</button>${
       swapOptions(u).none?'':'<button class="cmd" data-c="swap">いれかえ</button>'}</div>
     <div class="spells">${spellSlots(u).filter(x=>x.id!=='none').map(x=>{const s=SP[x.id];
@@ -6003,7 +6005,7 @@ function openEditor(u){
   const keepTop=(prevBox&&MEDIT===u.id)?prevBox.scrollTop:0;
   MEDIT=u.id;
   $('#modalHost').innerHTML=`<div class="mask"><div class="modal">
-    <header><h3>${u.name}</h3><span class="hint">${unitWhere(u)}</span>
+    <header><h3>${gEsc(u.name)}</h3><span class="hint">${unitWhere(u)}</span>
       <button class="btn x" id="closeM">閉じる</button></header>
     <div class="mbody">
       ${FROZEN?`<div class="warn"><b>${gEsc(own.name)} は出払っています。</b>
@@ -6354,7 +6356,7 @@ function openViewer(u){
   const st=['atk','def','mat','mdf','spd'].map(k=>`<div class="sc"><u>${SN[k]}</u><b>${Math.round(stat(u,k))}</b></div>`).join('');
   const list=(arr,fmt)=>arr.length?arr.map(fmt).join(''):'<div class="tdesc">なし</div>';
   $('#modalHost').innerHTML=`<div class="mask"><div class="modal">
-    <header><h3>${u.name}</h3><span class="hint">${u.clsName} / 相手 / ${isFront(u)?'前列':'後列'} slot${u.slot}</span>
+    <header><h3>${gEsc(u.name)}</h3><span class="hint">${u.clsName} / 相手 / ${isFront(u)?'前列':'後列'} slot${u.slot}</span>
       <button class="btn x" id="closeM">閉じる</button></header>
     <div class="mbody">
       <div class="statgrid">
@@ -7295,7 +7297,7 @@ function unitLine(u){
   return `<div class="rrow${dep?' dep':''}" data-uid="${u.id}">
     <span class="rpos">${dep?'出'+(u.slot+1):'控'}</span>
     <span class="rmain">
-      <b>${u.name}</b><i>${u.clsName}</i><br>
+      <b>${gEsc(u.name)}</b><i>${u.clsName}</i><br>
       <span class="rsub">${tr}${et.length?'＋<em>'+et.join('・')+'</em>':''}　／　${sp}${eq?'　／　'+eq:''}</span>
     </span>
     <span class="rbtn">
@@ -7389,7 +7391,7 @@ function renderInv(){
       <span class="rpos">${it.slot==='w'?'武器':'防具'}</span>
       <span class="rmain">
         <b>${d?d.n:'?'}</b><i>${d?eqStatText(d):''}</i><br>
-        <span class="rsub">${b}${by?`　／　<b>${by.name}</b> が装備中`:'　／　未装備'}</span>
+        <span class="rsub">${b}${by?`　／　<b>${gEsc(by.name)}</b> が装備中`:'　／　未装備'}</span>
       </span>
       <span class="rbtn">
         ${by?'<span class="rwhy">装備中は削除できません</span>'
@@ -7502,7 +7504,7 @@ function openDataPanel(){
       </div>
       <div id="dMsg" class="seghint"></div>
     </div></div></div>`;
-  const msg=(t,bad)=>{ const e=$('#dMsg'); if(e) e.innerHTML=bad?`<span style="color:var(--foe)">${t}</span>`:t; };
+  const msg=(t,bad)=>{ const e=$('#dMsg'); if(e) e.innerHTML=bad?`<span style="color:var(--foe)">${gEsc(t)}</span>`:gEsc(t); };
   $('#closeM').onclick=closeEditor;
   document.querySelector('.mask').onclick=e=>{ if(e.target.classList.contains('mask'))closeEditor(); };
   /* スロット一覧。読込・上書き・改名・削除。 */
@@ -7512,9 +7514,9 @@ function openDataPanel(){
     host.innerHTML=a.map(s=>{
       const n=(s.data&&s.data.units)?s.data.units.length:0;
       const iv=(s.data&&s.data.inv)?s.data.inv.length:0;
-      return `<div class="rrow" data-sid="${s.id}">
+      return `<div class="rrow" data-sid="${gAttr(s.id)}">
         <span class="rpos">保存</span>
-        <span class="rmain"><b>${s.name}</b><i>${slotStamp(s.at)}</i><br>
+        <span class="rmain"><b>${gEsc(s.name)}</b><i>${slotStamp(s.at)}</i><br>
           <span class="rsub">ユニット ${n} 体　／　装備 ${iv} 個</span></span>
         <span class="rbtn">
           <button data-a="load">読込</button>
@@ -9195,7 +9197,11 @@ async function shopSync(){
   const list=Object.keys(sent).map(k=>({key:k,buy:sent[k].buy|0,sell:sent[k].sell|0}));
   try{
     const j=await arenaPost({action:'shop',log:list});
-    G.mult=j.mult||{};
+    /* 相場も外から来る値。品名の形と数の範囲が合うものだけ受け取る */
+    const mm={};
+    Object.keys(j.mult||{}).forEach(k=>{ const v=+j.mult[k];
+      if(/^[wa]_\w+:(-|\w+)$/.test(k)&&v>=0.1&&v<=100) mm[k]=v; });
+    G.mult=mm;
     G.shopDay=shopToday();      // 自分の暦で持つ。サーバの日付は締めの判断にだけ使われる
     G.shopLog={};               // 送れたぶんだけ捨てる
     saveGuild();
@@ -9616,7 +9622,7 @@ function guildData(){
     qf:{st:GQF.st.slice(),tier:GQF.tier,kind:GQF.kind.slice(),
         newOnly:!!GQF.newOnly,keyOnly:!!GQF.keyOnly},
     custom:customList().map(q=>({id:q.id,name:q.name,sec:q.sec,waves:q.waves.map(w=>w.slice())})),
-    cidc:G.cidc||0,rankSeen:G.rankSeen||0,tut:{step:tutStep()},rev:G.rev||0,cid:G.cid||'',
+    cidc:G.cidc||0,rankSeen:G.rankSeen||0,tut:{step:tutStep()},rev:G.rev||0,cid:G.cid||'',akey:G.akey||'',
     done:G.done,best:G.best||{},parties:G.parties,stockAt:G.stockAt,offers:G.offers,seen:G.seen||{},
     mult:G.mult||{},shopDay:G.shopDay||'',shopLog:G.shopLog||{},login:G.login||'',
     /* 預けた先を覚えておく。**コードそのもの**なので、
@@ -9694,7 +9700,7 @@ function applyGuild(d){
       if(met) out[id]={met,kill:Math.min(kill,met),tame:Math.min(tame,met)}; });
     return out; };
   GREV=+d.rev||0;     // この版を知っている、という記録。これより新しい保存を見たら古いタブ扱い
-  G={gold:d.gold||0,gems:d.gems==null?10:d.gems,ext,tut,rev:GREV,cid:d.cid||'',
+  G={gold:d.gold||0,gems:d.gems==null?10:d.gems,ext,tut,rev:GREV,cid:d.cid||'',akey:d.akey||'',
      custom:[],cidc:d.cidc||0,rankSeen:d.rankSeen,
      gidc:d.gidc||0,oidc:d.oidc||0,
      name:d.name||'かけだし団',hero:d.hero||'レイ',done:d.done||{},
@@ -9755,7 +9761,7 @@ function newGuild(name,hero,clsId){
   G={gold:0,gems:10,ext:{parties:0,roster:0,inv:0,custom:0},custom:[],cidc:0,rankSeen:0,
      tut:{step:0},rev:0,
      gidc:0,oidc:0,name:name,hero:hero,done:{},best:{},mult:{},shopDay:'',shopLog:{},stockAt:0,offers:[],seen:{},
-     saveCode:'',saveAt:'',
+     saveCode:'',saveAt:'',akey:'',
      roster:[],parties:[],stock:[]};
   INV=[]; iidc=0;
   const hc=(CLS[clsId]&&clsId!=='cm')?clsId:'sw';
@@ -10232,7 +10238,7 @@ async function dissolveParty(p){
 const partyRow=(list,label,front)=>`<span class="prow">
   <span class="apos${front?' f':''}">${label}</span>
   <span class="rsub pmem">${list.map(u=>
-    `<span class="pman"><span class="gname" data-tip="${unitTip(u)}">${gEsc(u.name)}</span>`
+    `<span class="pman"><span class="gname" data-tip="${gAttr(unitTip(u))}">${gEsc(u.name)}</span>`
     +`<i>${gEsc(u.clsName)}</i>`
     +(showHurt(u)?'<em class="ghurt">負傷</em>':'')+'</span>').join('')
     ||'<span class="rnone">—</span>'}</span></span>`;
@@ -11496,7 +11502,7 @@ function gManualStep(){
   b.innerHTML=`<h2>${gEsc(S.q.name)}</h2>
     <div class="gwave">第 ${S.idx+1} 戦 ／ 全 ${n} 戦</div>
     <div class="gtodo"><b>この戦闘はあなたが指揮を執ります。</b>自動では進みません。<br>
-      相手：${foes.map(x=>`<span class="gname" data-tip="${unitTip(x)}">${gEsc(x.name)}</span>`).join('・')||'—'}<br>
+      相手：${foes.map(x=>`<span class="gname" data-tip="${gAttr(unitTip(x))}">${gEsc(x.name)}</span>`).join('・')||'—'}<br>
       ${S.idx?'<b>前の戦闘の傷はそのままです。</b>回復は挟めません。':'全員が万全の状態で挑みます。'}</div>
     ${can?'<div class="cmds"><button class="btn big" id="mvGo">戦闘開始</button></div>':''}
     ${can?'':`<div class="warn">この部隊に出せる仲間がいないので、戦闘を始められません。
@@ -12216,7 +12222,7 @@ NET.send=function(obj){
 };
 function netLog(t,cls){ NET.netlog.push({t,cls:cls||''}); if(NET.netlog.length>200)NET.netlog.shift();
   const el=$('#netlog'); if(el) el.innerHTML=NET.netlog.slice(-80).reverse()
-    .map(l=>`<div class="${l.cls}">${l.t}</div>`).join(''); }
+    .map(l=>`<div class="${gAttr(l.cls)}">${gEsc(l.t)}</div>`).join(''); }
 
 function netChip(){
   const c=$('#netChip'); if(!c)return;
@@ -12406,6 +12412,8 @@ function applyBuild(m){
 
 /* --- 受信 --- */
 function netOnMsg(m){
+  if(!m||typeof m!=='object')return;
+  m=scrubDeep(m);                    // 相手から届いたものは、使う前に必ず通す
   switch(m.t){
     case 'hello':
       NET.peerRoll=m.roll; if(m.name)NET.peer=m.name;
@@ -12447,7 +12455,7 @@ function openNetPanel(){
       <div id="netStatus"></div>
       <div class="sechead">接続</div>
       <div class="netform">
-        <label>表示名</label><input id="nfName" value="${s.selfName||'player'}">
+        <label>表示名</label><input id="nfName" value="${gAttr(s.selfName||'player')}">
         <label>部屋コード</label><input id="nfRoom" value="BATTLE" placeholder="両者で一致させる">
         <label>相手のIP</label><input id="nfHost" placeholder="同一LANで、相手が先に起動した場合だけ">
         <label>GAS URL</label><input id="nfGas" placeholder="インターネット越しに繋ぐ場合">
@@ -12491,7 +12499,7 @@ function netStatusPanel(){
   const el=$('#netStatus'); if(!el)return;
   let t,c='waitban';
   if(!NET.bridge) t='ブリッジが動いていません。go run ./examples/battle で起動し、表示された http://127.0.0.1:… を開いてください。';
-  else if(NET.matched) t=`対戦中 — あなたは ${NET.role==='host'?'ホスト（盤面を計算する側）':'ゲスト'} / 相手 ${NET.peer}`;
+  else if(NET.matched) t=`対戦中 — あなたは ${NET.role==='host'?'ホスト（盤面を計算する側）':'ゲスト'} / 相手 ${gEsc(NET.peer)}`;
   else if(NET.connected) t='接続済み。編成を交換しています…';
   else t='未接続。下の項目を埋めて「接続」を押してください。';
   el.innerHTML=`<div class="${c}">${t}</div>`;
@@ -12555,6 +12563,63 @@ function arenaCid(){
   return G.cid;
 }
 const arenaKey=p=>arenaCid()+':'+p.pid;
+/* ★ 部隊の持ち主を示す秘密の鍵 ★
+   pid と cid は対戦相手にも渡るので、それだけを頼りにすると他人の部隊を上書きできてしまう。
+   サーバはこの鍵から公開用の pid を作る。**鍵そのものは画面にも相手にも出さない。** */
+function arenaSecret(){
+  if(!/^[0-9a-f]{64}$/.test(G.akey||'')){
+    const a=new Uint8Array(32); crypto.getRandomValues(a);
+    G.akey=Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
+    saveGuild();
+  }
+  return G.akey;
+}
+
+/* =========================================================
+   外から来たデータの検査
+
+   ★ 相手の部隊・復元したセーブ・対戦の通信は、他人が自由に書ける ★
+   画面へ出す側でも gEsc を通しているが、出す場所を1つ足し忘れただけで破れるので、
+   **受け取った時点でも**HTMLとして意味を持つ記号を全角へ置き換えておく。
+   ========================================================= */
+const HTML_WIDE={'<':'＜','>':'＞','&':'＆','"':'＂',"'":'＇','`':'｀'};
+const scrubText=v=>String(v).replace(/[<>&"'`]/g,c=>HTML_WIDE[c]);
+/* 入れ子ごと文字を洗う。json という名前の文字列は中身が JSON なので、開いてから洗って閉じ直す。 */
+function scrubDeep(v,key){
+  if(typeof v==='string'){
+    if(key!=='json') return scrubText(v);
+    try{ return JSON.stringify(scrubDeep(JSON.parse(v))); }catch(e){ return ''; }
+  }
+  if(Array.isArray(v)) return v.map(x=>scrubDeep(x));
+  if(v&&typeof v==='object'){
+    const o={};
+    Object.keys(v).forEach(k=>{ if(k==='__proto__')return; o[scrubText(k)]=scrubDeep(v[k],k); });
+    return o;
+  }
+  return v;
+}
+const cleanName=(v,max)=>typeof v==='string'
+  ? scrubText(v).replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,max) : '';
+const own=(o,k)=>typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k);
+/* 相手の1人ぶん。**知っている項目だけ**を拾って組み直す。職業が分からなければ null。
+   知らない個性・スキルは「なし」にする（そのまま通すと戦闘や表示の途中で落ちる）。 */
+function cleanFoe(o){
+  if(!o||typeof o!=='object'||!own(CLS,o.clsId))return null;
+  const three=(a,tbl)=>[0,1,2].map(i=>{ const id=Array.isArray(a)?a[i]:null; return own(tbl,id)?id:'none'; });
+  const acts=ACTS.map(a=>a.id);
+  const lv={};
+  if(o.spLv&&typeof o.spLv==='object') Object.keys(o.spLv).forEach(id=>{
+    if(own(SP,id)) lv[id]=clamp(parseInt(o.spLv[id],10)||1,1,spMaxLv(SP[id])); });
+  const e=(o.equip&&typeof o.equip==='object')?o.equip:null;
+  return {slot:clamp(parseInt(o.slot,10)||0,0,PSLOTS-1), name:cleanName(o.name,24)||'名無し', clsId:o.clsId,
+    varia:clamp(+o.varia||1,0.9,1.1), traits:three(o.traits,TRAITS), spells:three(o.spells,SP),
+    gambits:(Array.isArray(o.gambits)?o.gambits:[]).slice(0,60)
+      .filter(g=>g&&own(SUBJ,g.subj)&&own(CONDMAP,g.cond)&&acts.includes(g.act))
+      .map(g=>({subj:g.subj,cond:g.cond,cnt:g.cnt==='all'?'all':clamp(parseInt(g.cnt,10)||1,1,3),act:g.act})),
+    spLv:lv,
+    equip:e?{w:own(EQ,e.w)?e.w:null, spell:own(SP,e.spell)&&e.spell!=='none'?e.spell:null,
+             a:own(EQ,e.a)?e.a:null, trait:own(TRAITS,e.trait)&&e.trait!=='none'?e.trait:null}:null};
+}
 const arenaBusy=p=>!!(p.arena||(p.report&&p.report.arena));
 
 /* ---- 通信 ----
@@ -12650,7 +12715,7 @@ async function saveBackup(code){
 async function saveRestore(code){
   const j=await arenaPost({action:'restore',code:codeNorm(code)});
   const text=j.enc==='gzip'?await ungzipB64(j.data):j.data;
-  const d=JSON.parse(text);
+  const d=scrubDeep(JSON.parse(text));     // 他人から渡されたコードかもしれないので洗ってから使う
   if(!d||!Array.isArray(d.roster)) throw new Error('セーブの形が違います');
   return {data:d,at:j.at,len:j.len};
 }
@@ -12688,21 +12753,26 @@ function arenaBuildAll(list){
   const out=[];
   try{
     list.forEach(f=>{
+      if(!f||typeof f.json!=='string'||f.json.length>45000) return;
       let d; try{ d=JSON.parse(f.json); }catch(e){ return; }
       if(!d||!Array.isArray(d.men)||!d.men.length) return;
+      /* ★ ここから先は検査した値だけを使う ★ */
+      const men=d.men.slice(0,PSLOTS).map(cleanFoe).filter(Boolean);
+      const taken={};                        // 同じ枠に2人いたら、空いている枠へ回す
+      men.forEach(o=>{ if(taken[o.slot]) o.slot=[0,1,2,3,4,5,6].find(i=>!taken[i]); taken[o.slot]=1; });
+      const guild=cleanName(d.guild,24), party=cleanName(d.party,32)||cleanName(f.name,32)||'名もなき部隊';
       const units=[];
       try{
-        d.men.slice(0,PSLOTS).forEach((o,i)=>{
+        men.forEach(o=>{
           const u=buildUnit(o);
-          u.side='foe'; u.slot=(o.slot==null?i:+o.slot);
+          u.side='foe'; u.slot=o.slot;
           u.spLv=o.spLv||{}; u.name0=u.name;
           refreshVitals(u); resetUnit(u);
           units.push(u);
         });
       }catch(e){ console.warn('相手の部隊が読めません',f.pid,e); return; }
-      if(units.length) out.push({pid:f.pid,json:f.json,units,
-        guild:d.guild||'', party:d.party||f.name||'名もなき部隊',
-        name:(d.guild?d.guild+' / ':'')+(d.party||f.name||'名もなき部隊')});
+      if(units.length) out.push({pid:String(f.pid||'').slice(0,64),json:f.json,units,
+        guild, party, name:(guild?guild+' / ':'')+party});
     });
   } finally { ARENA_INV=INV; INV=save; }
   return out;
@@ -12803,16 +12873,18 @@ async function gArenaStart(p){
   }
 
   say('通信中…(1/2)');
-  let list=[];
+  let list=[], ticket='';
   try{
     /* ★ enter と top を1往復にまとめてある（open）★
        自部隊を預けて、そのまま対戦相手を受け取る。
        guild / name はシートを人が見る時のための列で、
        クライアントが読むのは json の中（そちらが元）。 */
     const j=await arenaPost({action:'open',rev:ARENA_REV,
+      key:arenaSecret(),pno:p.pid,             // 持ち主の確認用（→ arenaSecret）
       pid:arenaKey(p),cid:arenaCid(),guild:(G.name||''),name:p.name,
       json:arenaSerParty(p),n:ARENA_FOES});
-    list=j.foes||[];
+    list=Array.isArray(j.foes)?j.foes:[];
+    ticket=String(j.ticket||'');              // 結果を送る時の引換券。1回だけ使える
     /* 誰もいなければ自分自身と戦う。**最初の1件はこれで埋まる。**
        ★ 名前は json の中を書き換える ★
        表示は arenaBuildAll が json の party を読むので、
@@ -12839,7 +12911,7 @@ async function gArenaStart(p){
   }
 
   say('通信中…(2/2)');
-  try{ await arenaPost({action:'result',rev:ARENA_REV,results}); }
+  try{ await arenaPost({action:'result',rev:ARENA_REV,ticket,results}); }
   catch(e){ return fail(e); }
 
   /* --- B系統：上位3部隊から選ばせる --- */
@@ -12875,7 +12947,7 @@ function gArenaPick(){
       </div>
       ${f.units.map(u=>`<div class="aunit">
         <span class="apos${u.slot<3?' f':''}">${u.slot<3?'前':'後'}</span>
-        <span class="aname gname" data-tip="${unitTip(u)}">${gEsc(u.name)}</span>
+        <span class="aname gname" data-tip="${gAttr(unitTip(u))}">${gEsc(u.name)}</span>
         <span class="acls">${gEsc(u.clsName)}</span>
         <span class="gchips">${traitChips(u)}${spellChips(u)}</span>
       </div>`).join('')}
