@@ -5977,6 +5977,8 @@ function openEditor(u){
   /* ギルドでは敵ユニットを一切触らせない。
      手動戦闘の最中に盤面の敵をタップすると、そのままスキルや装備を書き換えられてしまう。 */
   if(GUILD && u.side==='foe'){ openViewer(u); return; }
+  /* 報告の再生に出ているのは当時の控えで、名簿の仲間ではない。触らせると食い違う。 */
+  if(GUILD && REPLAY && REPLAY.playing){ openViewer(u); return; }
   const spDesc=id=>id&&id!=='none'
     ? `${skillKind(SP[id])}／${costLabel(u,SP[id])}／${scopeLabel(SP[id])}／${TYPE_LABEL[SP[id].type]}　${spText(SP[id])}`
     : SP.none.desc;
@@ -6356,7 +6358,7 @@ function openViewer(u){
   const st=['atk','def','mat','mdf','spd'].map(k=>`<div class="sc"><u>${SN[k]}</u><b>${Math.round(stat(u,k))}</b></div>`).join('');
   const list=(arr,fmt)=>arr.length?arr.map(fmt).join(''):'<div class="tdesc">なし</div>';
   $('#modalHost').innerHTML=`<div class="mask"><div class="modal">
-    <header><h3>${gEsc(u.name)}</h3><span class="hint">${u.clsName} / 相手 / ${isFront(u)?'前列':'後列'} slot${u.slot}</span>
+    <header><h3>${gEsc(u.name)}</h3><span class="hint">${u.clsName} / ${u.side===MY()?'味方':'相手'} / ${isFront(u)?'前列':'後列'} slot${u.slot}</span>
       <button class="btn x" id="closeM">閉じる</button></header>
     <div class="mbody">
       <div class="statgrid">
@@ -6370,7 +6372,7 @@ function openViewer(u){
       ${eqOn(u)?`<div class="sechead">装備</div>
         ${[['w','武器'],['a','防具']].map(([s,lb])=>{const it=eqItem(u,s); const dup=eqBonusDead(u,s);
           return it?`<div class="tdesc"><b>${invName(it,{dupBonus:dup})}</b>（${lb}） — ${invDescText(it,{dupBonus:dup})}</div>`:'';}).join('')}`:''}
-      <div class="seghint">対戦中は相手のユニットを編集できません。</div>
+      <div class="seghint">${u.side===MY()?'再生中は編集できません。':'相手のユニットは編集できません。'}</div>
     </div></div></div>`;
   $('#closeM').onclick=closeEditor;
   document.querySelector('.mask').onclick=e=>{ if(e.target.classList.contains('mask'))closeEditor(); };
@@ -6466,7 +6468,12 @@ function simOneBattle(limit,keepAllies){
     if(keepAllies&&u.side==='ally') carryOver(u); else resetUnit(u);
     allTraits(u).forEach(id=>{ if(id!=='none') OWN[id]=(OWN[id]||0)+1; }); });
   openingHooks();                // 集計でも「いきなり系」を同じように1回だけ通す
-  while(turnNo<limit){
+  /* ★ 決着は手番の頭で見る ★ loop() の endCheck と同じ場所。
+     以前は、眠り・休みの手番に毒などで全滅した時だけ見落として、誰もいない盤面で1手番余計に動いていた。
+     勝敗は同じでも残りのHP・MPが変わるので、連戦の再生がずれる。 */
+  const over=()=>{ const a=aliveOf('ally').length, f=aliveOf('foe').length;
+    if(a===0||f===0){ battleResult=a===0?'foe':'ally'; return true; } return false; };
+  while(!over()&&turnNo<limit){
     const u=nextActor(); if(!u)break;
     time=u.ct; turnNo++;
     U.forEach(x=>{ for(const k in x.fired) if(--x.fired[k]<=0) delete x.fired[k]; });
@@ -6489,8 +6496,6 @@ function simOneBattle(limit,keepAllies){
       attacked=resolveAction(u,aiAction(u))||attacked;
     }
     endTurn(u,{attacked});
-    const a=aliveOf('ally').length, f=aliveOf('foe').length;
-    if(a===0||f===0){ battleResult=a===0?'foe':'ally'; break; }
   }
   if(!battleResult) battleResult=judgeByDamage();   // 打ち切り。総与ダメージで判定
   return {result:battleResult,turns:turnNo,
@@ -9108,9 +9113,10 @@ function runQuest(p,offer){
       foes.forEach((u,i)=>{ u.side='foe'; u.slot=i; });
       U=[...men,...foes]; BENCH=[];
       SIMPOS=posSnapshot(); FORCE_SEED=seed;
+      const pos=men.map(u=>u.slot);        // この戦闘を始めた時の並び（前の戦闘で動いていることがある）
       const r=simOneBattle(300,w>0);
       // 控えるのは**確定後**の並び。候補枠を素で残すと再生で引き直されてしまう
-      rounds.push({seed,fseed:offer.seeds[w]||offer.seeds[0],
+      rounds.push({seed,fseed:offer.seeds[w]||offer.seeds[0],pos,
         ok:r.result==='ally',turns:r.turns,foes:foeIdsFor(offer,w),
         down:men.filter(x=>!x.alive).map(x=>x.gid)});
       if(r.result!=='ally'){ ok=false; break; }
@@ -9274,6 +9280,9 @@ function resolveQuest(p,offer){
     p.questId=null; p.offerId=null; p.returnAt=null;
     return;
   }
+  /* ★ 戦った時の仲間をそのまま控える ★
+     報告を開いた時点でスキルの習得や進化が反映されるので、いまの仲間で再生すると別の戦闘になる。 */
+  const crew=partyUnits(p).map(u=>Object.assign(arenaSerUnit(u),{gid:u.gid}));
   const r=runQuest(p,offer);
   // 戦った魔物（テイムの候補）。rounds.foes は解決後の並びなので、そのまま使える
   const met=r.rounds.reduce((a,x)=>a.concat(x.foes||[]),[]);
@@ -9288,7 +9297,7 @@ function resolveQuest(p,offer){
      報告の「2 / 5 勝」の分母にそのまま使うと、5連戦の2戦目で全滅した時に
      **「1 / 2 勝」＝2戦しか無かったように見えます**。予定の数をここで残します。 */
   const rep={at:now(),quest:q.name,questId:q.id,ok:r.ok,waves:questWaves(q).length,
-    rounds:r.rounds,members:partyUnits(p).map(u=>({gid:u.gid,slot:u.slot})),
+    rounds:r.rounds,members:crew.map(o=>({gid:o.gid,slot:o.slot})),crew,
     turns:r.rounds.reduce((a,x)=>a+x.turns,0),
     claimed:false,pending,gold:0,injured:[],gained:[],items:[]};
   partyUnits(p).forEach(resetUnit);
@@ -10182,6 +10191,11 @@ function startGuildTick(){
   if(GTIMER)clearInterval(GTIMER);
   GTIMER=setInterval(()=>{
     if(!G)return;
+    /* ★ 戦闘を見ている・指揮している間は、何も進めない ★
+       帰還の解決（runQuest）も品揃えの入れ替えも、進行中の戦闘と**同じ盤面・時刻・乱数**を使う。
+       ここで割り込むと手番や勝敗がずれ、再生は本来の経過と食い違う。
+       時刻で決まるものなので、戦闘が終わった直後の巡回でまとめて片付く。 */
+    if(document.body.classList.contains('replaying'))return;
     /* 帰還の通知で、見ている画面を奪わない。
        一覧なら描き直してよいが、編成中・詳細を開いている最中・依頼を受ける操作中は
        **バッジだけ**にとどめる。ここで renderGuild すると操作が丸ごと飛ぶ。 */
@@ -11175,16 +11189,41 @@ function gReport(p){
     u.slot=(m&&typeof m==='object'&&m.slot!=null)?m.slot:i; u.side='ally';
     return u;
   }).filter(Boolean);
-  REPLAY={p,rep:r,q,men,idx:0,playing:false};
+  REPLAY={p,rep:r,q,men,idx:0,playing:false,slots:men.map(u=>u.slot)};
+  /* 控えがあれば、そちらから当時の仲間を組み立てる。
+     控えの無い以前の報告だけ、いまの仲間で再生する（ずれることがある）。 */
+  if(Array.isArray(r.crew)&&r.crew.length){
+    try{ const c=crewBuild(r.crew); Object.assign(REPLAY,{men:c.men,inv:c.inv,slots:c.men.map(u=>u.slot)}); }
+    catch(e){ console.warn('当時の仲間を組み立てられません',e); }
+  }
   gReportStep();
+}
+/* 控えから当時の仲間を作る。名簿の仲間とは別の実体なので、再生で何が起きても名簿は動かない。
+   ★ INV を汚さない ★ 装備の実体は複製の上に作り、再生の間だけ INV として被せる（闘技場と同じ）。 */
+function crewBuild(list){
+  const save=INV; INV=INV.slice();
+  try{
+    const men=list.map(o=>{
+      const u=buildUnit(o);
+      u.gid=o.gid; u.side='ally'; u.slot=o.slot; u.spLv=o.spLv||{}; u.name0=u.name;
+      u.gambits=JSON.parse(JSON.stringify(o.gambits||[]));   // buildUnit は空だと既定の行を入れてしまう
+      refreshVitals(u); resetUnit(u); return u; });
+    return {men,inv:INV};
+  } finally { INV=save; }
+}
+/* その戦闘を始めた時の並びへ戻す。控えが無い以前の報告は、1戦目だけ出撃時の並びにする。 */
+function crewPlace(S,i){
+  const rd=S.rep.rounds[i], a=(rd&&Array.isArray(rd.pos)&&rd.pos.length===S.men.length)?rd.pos:(i===0?S.slots:null);
+  if(a) S.men.forEach((u,k)=>{ u.slot=a[k]; });
 }
 /* 見ないで進める時も、**戦闘自体は回す**。
    回さないと次の戦闘に持ち越すHP・MPが当時と食い違う。 */
 function simRound(S,i){
   const rd=S.rep.rounds[i]; if(!rd)return;
-  const sU=U,sB=BENCH,sSIM=SIM,sPOS=SIMPOS,sCur=current;
+  const sU=U,sB=BENCH,sSIM=SIM,sPOS=SIMPOS,sCur=current,sINV=INV;
   try{
-    SIM=true;
+    SIM=true; if(S.inv) INV=S.inv;
+    crewPlace(S,i);
     const save=RSTATE; setSeed(rd.fseed||rd.seed);
     const foes=makeFoes(rd.foes||[]); RSTATE=save;
     foes.forEach((u,k)=>{ u.side='foe'; u.slot=k; });
@@ -11192,7 +11231,7 @@ function simRound(S,i){
     SIMPOS=posSnapshot(); FORCE_SEED=rd.seed;
     simOneBattle(300,i>0);
   }catch(e){ console.error('再生（早送り）で例外',e); }
-  finally{ U=sU; BENCH=sB; SIM=sSIM; SIMPOS=sPOS; current=sCur; }
+  finally{ U=sU; BENCH=sB; SIM=sSIM; SIMPOS=sPOS; current=sCur; INV=sINV; }
 }
 function gReportStep(){
   const S=REPLAY; if(!S)return;
@@ -11228,13 +11267,15 @@ async function playRound(){
   S.playing=true;
   tutDone('watch');      // 「戦いを見てみよう！」
   const rd=S.rep.rounds[S.idx];
-  const sU=U,sB=BENCH,sAuto=auto,sPaused=paused,sSIM=SIM,sPOS=SIMPOS,sLogs=logs,sSpd=speedF;
+  const sU=U,sB=BENCH,sAuto=auto,sPaused=paused,sSIM=SIM,sPOS=SIMPOS,sLogs=logs,sSpd=speedF,sINV=INV;
   document.body.classList.add('replaying');
   $('#rvbar').hidden=false;
   $('#rvNext').hidden=true; $('#rvSpeed').hidden=false; $('#rvStop').hidden=false;
   $('#rvTitle').textContent=`${S.rep.quest} — 第 ${S.idx+1} 戦 / 全 ${S.rep.rounds.length} 戦`;
   speedF=2;
   try{
+    MYINV=sINV; if(S.inv) INV=S.inv;      // 保存には必ず自分の所持品を使う（→ MYINV）
+    crewPlace(S,S.idx);
     // 敵は掲示時の種から。戦闘のぶれは記録してある種から。
     const save=RSTATE;
     setSeed(rd.fseed||rd.seed);
@@ -11267,6 +11308,7 @@ async function playRound(){
   }catch(e){ console.error('再生で例外',e); }
   finally{
     U=sU; BENCH=sB; auto=sAuto; paused=sPaused; SIM=sSIM; SIMPOS=sPOS; logs=sLogs; speedF=sSpd;
+    INV=sINV; MYINV=null;
     // 再生で転生した「真◯◯」を名簿へ持ち帰らない（読み終わったこの時点で戻す）
     S.men.forEach(u=>{ u.name=u.name0||u.name; });
     abortLoop();
