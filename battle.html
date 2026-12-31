@@ -6778,8 +6778,9 @@ function runCoarse(sets,per){
     const st=RND; RND=null;
     newBattleState();
     posRestore(pos); U.forEach(resetUnit);
-    logs=[]; render(); renderLog(); renderSimChip();
+    logs=[]; render(); renderLog(); renderSimChip(); saveLocal();
     renderCoarseResult(st,aborted);
+    if(!$('#simOut')&&!running) loop();      // パネルを閉じて中止した時は、ここで盤面を動かし始める
   };
   const step=()=>{
     if(!RND||RND.stop){ if(RND) done(true); return; }
@@ -6933,8 +6934,9 @@ function runAblation(times){
     const st=ABL; ABL=null;
     newBattleState();
     posRestore(pos); U.forEach(resetUnit);
-    logs=[]; render(); renderLog(); renderSimChip();
+    logs=[]; render(); renderLog(); renderSimChip(); saveLocal();
     renderAblResult(st,aborted);
+    if(!$('#simOut')&&!running) loop();
   };
   const step=()=>{
     if(!ABL||ABL.stop){ if(ABL) done(true); return; }
@@ -7126,7 +7128,9 @@ function openSimPanel(){
     </div></div></div>`;
   if(LASTSIM) renderSimResult(LASTSIM);
   else $('#simOut').innerHTML='<div class="seghint">まだ結果がありません。「実行」を押すか、ビルドを変えると自動で集計します。</div>';
-  const close=()=>{ closeEditor(); if(!running&&!SIMRUN&&!AUTO.run){ render(); renderLog(); loop(); } };
+  /* 計測中に閉じたら中止する。結果を出す場所が無くなるうえ、裏で個性を抜いたまま編集できてしまうため。 */
+  const close=()=>{ const m=ABL||RND; if(m) m.stop=true;
+    closeEditor(); if(!m&&!running&&!SIMRUN&&!AUTO.run){ render(); renderLog(); loop(); } };
   $('#closeM').onclick=close;
   document.querySelector('.mask').onclick=e=>{ if(e.target.classList.contains('mask')) close(); };
   $('#simAuto').onclick=()=>{
@@ -7244,12 +7248,23 @@ function normEquip(e){
   return {w:e.w==null?null:+e.w, a:e.a==null?null:+e.a};
 }
 function saveData(){
+  /* 集計は盤面を実際に動かすので、途中で保存すると崩れた隊列が残る。控えてある並びで書く。 */
+  const at=(SIM&&SIMPOS)?new Map(SIMPOS.map(o=>[o.u,o.slot])):null;
   return {v:2,turnLimit,equipOn:EQUIP_ON,autoSim:AUTO.on,autoSimN:AUTO.n,ablN,rndSets,rndPer,
     inv:INV.map(it=>({iid:it.iid,id:it.id,slot:it.slot,spell:it.spell,trait:it.trait})),
-    units:[...U,...BENCH].map(serSave)};
+    units:[...U,...BENCH].map(u=>{ const o=serSave(u); if(at&&at.has(u)) o.slot=at.get(u); return o; })};
 }
+/* 読めない保存は、上書きする前に別名で残しておく。 */
+function keepBroken(key){
+  try{ const s=localStorage.getItem(key); if(s!=null) localStorage.setItem(key+'-broken',s); }catch(e){}
+}
+/* ★ 失敗したら元の盤面へ戻す ★
+   以前は空にしてから組み立てていたので、途中で落ちると今の編成まで失われていた。
+   ★ 出撃者が0人でも正しい保存 ★ 「全員を控えに戻す」で普通に作れる。
+   以前はこれを壊れた保存として扱い、起動時に作り直して上書きしていた。 */
 function applySave(d){
   if(!d||!Array.isArray(d.units)||!d.units.length) throw new Error('ユニットが入っていません');
+  const k={U,BENCH,INV,iidc,uidc,logs,turnLimit,EQUIP_ON,on:AUTO.on,n:AUTO.n,ablN,rndSets,rndPer};
   LOADING=true;
   try{
     abortLoop(); closeEditor();
@@ -7270,14 +7285,25 @@ function applySave(d){
     });
     d.units.forEach(o=>{ const u=buildUnit(o);
       if(o.dep&&!unitAt(u.side,u.slot)) U.push(u); else { u.alive=false; BENCH.push(u); } });
-    if(!U.length) throw new Error('出撃しているユニットがありません');
+  }catch(e){
+    U=k.U; BENCH=k.BENCH; INV=k.INV; iidc=k.iidc; uidc=k.uidc; logs=k.logs;
+    turnLimit=k.turnLimit; if($('#tlIn')) $('#tlIn').value=turnLimit;
+    EQUIP_ON=k.EQUIP_ON; syncEquipBtn(); AUTO.on=k.on; AUTO.n=k.n;
+    ablN=k.ablN; rndSets=k.rndSets; rndPer=k.rndPer;
+    newBattleState(); U.forEach(resetUnit);
+    if(U.length){ render(); renderLog(); loop(); }
+    throw e;
   } finally { LOADING=false; }
-  syncCountUI(); render(); renderLog(); loop();
+  syncCountUI(); render(); renderLog();
+  if(U.length) loop();                 // 全員が控えなら、誰かを出した時に始まる（→ deploy）
 }
 function saveLocal(){
   // ギルドは形式が違うので saveGuild() 側で保存する。
   // ここを通すと編集画面を閉じた拍子にギルドの保存が検証盤の形式で潰れる。
   if(GUILD){ if(G) saveGuild(); return true; }
+  /* ★ 計測中は書かない ★ アブレーションと粗探しは、個性やスキルを本当に抜いて測っている。
+     終わると必ず保存し直す（→ それぞれの done）。 */
+  if(ABL||RND) return false;
   try{ localStorage.setItem(SAVE_KEY,JSON.stringify(saveData())); return true; }
   catch(e){ console.warn('保存できません',e); return false; }
 }
@@ -9622,14 +9648,14 @@ function guildData(){
     qf:{st:GQF.st.slice(),tier:GQF.tier,kind:GQF.kind.slice(),
         newOnly:!!GQF.newOnly,keyOnly:!!GQF.keyOnly},
     custom:customList().map(q=>({id:q.id,name:q.name,sec:q.sec,waves:q.waves.map(w=>w.slice())})),
-    cidc:G.cidc||0,rankSeen:G.rankSeen||0,tut:{step:tutStep()},rev:G.rev||0,cid:G.cid||'',akey:G.akey||'',
+    cidc:G.cidc||0,rankSeen:G.rankSeen||0,tut:{step:tutStep()},rev:G.rev||0,cid:G.cid||'',akey:G.akey||'',gen:G.gen||'',
     done:G.done,best:G.best||{},parties:G.parties,stockAt:G.stockAt,offers:G.offers,seen:G.seen||{},
     mult:G.mult||{},shopDay:G.shopDay||'',shopLog:G.shopLog||{},login:G.login||'',
     /* 預けた先を覚えておく。**コードそのもの**なので、
        これが入った保存を他人に渡すと、その人も上書きできる。 */
     saveCode:G.saveCode||'',saveAt:G.saveAt||'',
     roster:G.roster.map(u=>Object.assign(serSave(u),{gid:u.gid,healAt:u.healAt||0,hero:!!u.hero,spLv:u.spLv||{}})),
-    inv:INV.map(ser),stock:G.stock.map(ser)};
+    inv:(MYINV||INV).map(ser),stock:G.stock.map(ser)};
 }
 /* =========================================================
    タブの取り合い
@@ -9647,6 +9673,18 @@ function guildData(){
    別ブラウザは localStorage が別なので、そもそも競合しない。 */
 let GREV=0;        // このタブが最後に書いた版
 let GSTALE=false;  // 別のタブに追い越された
+let GSAVED=false;  // 一度でも保存に成功したか（保存できない環境で「消された」と誤解しないため）
+/* ★ ギルドの世代 ★
+   rev の大小だけでは、**別のギルドに入れ替わったこと**が分からない。
+   復元や作り直しをすると rev が小さくなり、開いたままの別タブがそれを無視して
+   古いギルドで上書きしていた。入れ替える時に必ず新しい世代を振り、違えば古いタブとみなす。 */
+const newGen=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+/* 保存先が、このタブの知らない状態になっているか。 */
+function guildOvertaken(raw){
+  if(raw==null) return GSAVED;                 // あったはずの保存が消えた＝別のタブで畳まれた
+  let d=null; try{ d=JSON.parse(raw); }catch(e){ return false; }
+  return !!d&&((d.gen||'')!==(G.gen||'')||(+d.rev||0)>GREV);
+}
 function guildStale(){
   if(GSTALE)return;
   GSTALE=true;
@@ -9665,16 +9703,20 @@ function guildStale(){
   const b=$('#staleGo'); if(b) b.onclick=()=>location.reload();
 }
 addEventListener('storage',e=>{
-  if(e.key!==GUILD_KEY||!G||GSTALE)return;
-  let d=null; try{ d=JSON.parse(e.newValue||'null'); }catch(err){}
-  if(!d||(+d.rev||0)<=GREV)return;    // 自分が書いたものは無視
-  guildStale();
+  if((e.key!==GUILD_KEY&&e.key!==null)||!G||GSTALE)return;   // key が null ＝丸ごと消された
+  if(guildOvertaken(e.key===null?null:e.newValue)) guildStale();
 });
 
-function saveGuild(){
+/* force … ギルドを入れ替えた直後（新規・復元）だけ。いまある保存を承知のうえで上書きする。 */
+function saveGuild(force){
   if(!G||GSTALE)return;              // 古いタブは書かない
-  G.rev=(G.rev||0)+1; GREV=G.rev;
-  try{ localStorage.setItem(GUILD_KEY,JSON.stringify(guildData())); }
+  /* ★ 書く直前にも確かめる ★ storage の知らせより先に巡回の保存が走ることがあるため。 */
+  if(force!==true){
+    let raw; try{ raw=localStorage.getItem(GUILD_KEY); }catch(e){}
+    if(raw!==undefined&&guildOvertaken(raw)){ guildStale(); return; }
+  }
+  G.rev=Math.max(G.rev||0,GREV)+1; GREV=G.rev;
+  try{ localStorage.setItem(GUILD_KEY,JSON.stringify(guildData())); GSAVED=true; }
   catch(e){ console.warn('ギルドの保存に失敗',e); }
 }
 function loadGuild(){
@@ -9700,7 +9742,7 @@ function applyGuild(d){
       if(met) out[id]={met,kill:Math.min(kill,met),tame:Math.min(tame,met)}; });
     return out; };
   GREV=+d.rev||0;     // この版を知っている、という記録。これより新しい保存を見たら古いタブ扱い
-  G={gold:d.gold||0,gems:d.gems==null?10:d.gems,ext,tut,rev:GREV,cid:d.cid||'',akey:d.akey||'',
+  G={gold:d.gold||0,gems:d.gems==null?10:d.gems,ext,tut,rev:GREV,cid:d.cid||'',akey:d.akey||'',gen:d.gen||'',
      custom:[],cidc:d.cidc||0,rankSeen:d.rankSeen,
      gidc:d.gidc||0,oidc:d.oidc||0,
      name:d.name||'かけだし団',hero:d.hero||'レイ',done:d.done||{},
@@ -9761,14 +9803,14 @@ function newGuild(name,hero,clsId){
   G={gold:0,gems:10,ext:{parties:0,roster:0,inv:0,custom:0},custom:[],cidc:0,rankSeen:0,
      tut:{step:0},rev:0,
      gidc:0,oidc:0,name:name,hero:hero,done:{},best:{},mult:{},shopDay:'',shopLog:{},stockAt:0,offers:[],seen:{},
-     saveCode:'',saveAt:'',akey:'',
+     saveCode:'',saveAt:'',akey:'',gen:newGen(),
      roster:[],parties:[],stock:[]};
   INV=[]; iidc=0;
   const hc=(CLS[clsId]&&clsId!=='cm')?clsId:'sw';
   const h=guildUnit(hc,{name:hero,fixed:['hosei','kasoku','tensei']}); h.hero=true; G.roster.push(h);
   G.parties.push({pid:1,name:freshPartyName(),slots:[h.gid,null,null,null,null,null,null],
     questId:null,offerId:null,returnAt:null,report:null});
-  restock(); refreshOffers(); saveGuild();
+  restock(); refreshOffers(); saveGuild(true);
 }
 
 /* =========================================================
@@ -11452,7 +11494,8 @@ function mBattleSave(act){
       {v:1,pid:S.p.pid,idx:S.idx,cmd:act?mSerCmd(act):null,...MSNAP}));
   }catch(e){ console.warn('戦闘の中断保存に失敗',e); }
 }
-function mBattleClear(){ try{ localStorage.removeItem(BATTLE_KEY); }catch(e){} }
+function mBattleClear(){ if(GSTALE)return;   // 古いタブが、別のタブの中断データを消さない
+  try{ localStorage.removeItem(BATTLE_KEY); }catch(e){} }
 function mBattleLoad(){
   try{ const s=localStorage.getItem(BATTLE_KEY); return s?JSON.parse(s):null; }
   catch(e){ return null; }
@@ -11816,13 +11859,18 @@ function gAdmin(){
       +`これを読み込むと、<b>いまのギルド（${gEsc(G.name)}）は消えます。</b>元には戻せません。`,
       {title:'引き継ぎ',ok:'読み込む',danger:true});
     if(!ok){ say(''); return; }
+    const before=guildData();          // 途中で失敗した時に戻すための控え
+    const rev0=GREV;
     try{
-      mBattleClear();
       applyGuild(d);
       G.saveCode=code; G.saveAt=got.at||'';
-      saveGuild();
+      G.gen=newGen(); GREV=Math.max(rev0,GREV);   // 別のギルドになったので世代を変える
+      mBattleClear();
+      saveGuild(true);
       GVIEW='party'; say(`${gEsc(G.name)} を読み込みました。`);
-    }catch(e){ say(`読み込めませんでした（${gEsc(String(e&&e.message||e))}）。`); }
+    }catch(e){
+      applyGuild(before); GREV=rev0;    // 半端に入れ替わったギルドを保存しない
+      say(`読み込めませんでした（${gEsc(String(e&&e.message||e))}）。いまのギルドはそのままです。`); }
   };
   const wp=$('#gWipe');
   if(wp) wp.onclick=async()=>{
@@ -12555,6 +12603,9 @@ const ARENA_OPEN  = 2;         // 中堅ギルドから
 
 let ARENA=null;                // 進行中の闘技場（報告を聞いている最中だけ）
 let ARENA_INV=null;            // 相手の装備の実体。戦闘の間だけ INV に被せる
+/* 再生の間だけ、自分の所持品をここに控える。再生中も毎秒の巡回が保存するので、
+   guildData は必ずこちらを書く（INV のまま書くと、相手の装備が自分の倉庫に入る）。 */
+let MYINV=null;
 
 const arenaOpen=()=>!!G&&rankIdx()>=ARENA_OPEN;
 /* ギルドごとの識別子。自分の部隊を相手として引かないために使う。 */
@@ -12974,6 +13025,7 @@ async function arenaPlay(grant){
   speedF=2;
   let won=false;
   try{
+    MYINV=sINV;
     if(ARENA_INV) INV=ARENA_INV;
     S.foe.units.forEach(x=>{ x.side='foe'; });
     U=[...S.men,...S.foe.units]; BENCH=[];
@@ -12996,7 +13048,7 @@ async function arenaPlay(grant){
   }catch(e){ console.error('闘技場の再生で例外',e); }
   finally{
     U=sU; BENCH=sB; auto=sAuto; paused=sPaused; SIM=sSIM; SIMPOS=sPOS; logs=sLogs; speedF=sSpd;
-    INV=sINV;
+    INV=sINV; MYINV=null;
     S.men.forEach(u=>{ u.name=u.name0||u.name; });
     abortLoop();
     document.body.classList.remove('replaying');
@@ -13105,7 +13157,8 @@ function gArena(){
     document.body.classList.add('guildmode');
     AUTO.on=false;
     const g=loadGuild();
-    if(g){ try{ applyGuild(g); }catch(e){ console.warn('ギルドの保存が読めません',e); G=null; } }
+    if(g){ try{ applyGuild(g); GSAVED=true; }
+      catch(e){ console.warn('ギルドの保存が読めません',e); keepBroken(GUILD_KEY); G=null; } }
     // 閉じていた間に終わった依頼をまとめて片付けてから描く
     if(G){ checkReturns(); maybeRestock(); }
     renderGuild();
@@ -13122,7 +13175,7 @@ function gArena(){
   if(d){
     try{ applySave(d); addLog('前回の編成を読み込みました','l-sys'); hint(); syncEquipBtn();
       loaded=true; }
-    catch(e){ console.warn('保存が読めないので作り直します',e); }
+    catch(e){ console.warn('保存が読めないので作り直します',e); keepBroken(SAVE_KEY); }
   }
   if(!loaded){ setup(); syncEquipBtn(); render(); renderLog(); hint(); loop(); saveLocal(); }
   /* ギルドモードは画面を入れ替えるだけ。データとエンジンは検証盤と共有する。
